@@ -35,6 +35,11 @@ import { renderAnnotationLabels } from './renderCoordinator/render/renderAnnotat
 import { prepareOverlays } from './renderCoordinator/render/renderOverlays';
 import { processAnnotations } from './renderCoordinator/annotations/processAnnotations';
 import {
+  computePinnedPointer,
+  updatePointerFromMouse,
+} from './renderCoordinator/interaction/interactionHelpers';
+import type { PointerState } from './renderCoordinator/interaction/interactionHelpers';
+import {
   prepareSeries,
   encodeScatterDensityCompute,
   renderSeries as renderSeriesPass,
@@ -1468,6 +1473,23 @@ export function createRenderCoordinator(
     hideTooltipInternal();
   };
 
+  const clearPinnedTooltip = (): void => {
+    pinnedTooltip = null;
+  };
+
+  const pinVisibleTooltip = (pointer: PointerState): boolean => {
+    if (lastTooltipContent === null || lastTooltipX === null || lastTooltipY === null) return false;
+
+    pinnedTooltip = {
+      pointer: { ...pointer },
+      interactionX,
+      content: lastTooltipContent,
+      x: lastTooltipX,
+      y: lastTooltipY,
+    };
+    return true;
+  };
+
   const updateLegend = (series: ResolvedChartGPUOptions['series'], theme: ResolvedChartGPUOptions['theme']) => {
     legend?.update(series, theme);
   };
@@ -1514,16 +1536,12 @@ export function createRenderCoordinator(
     ? createEventManager(gpuContext.canvas, initialGridArea)
     : null;
 
-  type PointerSource = 'mouse' | 'sync';
-
-  type PointerState = Readonly<{
-    source: PointerSource;
+  type PinnedTooltipState = Readonly<{
+    pointer: PointerState;
+    interactionX: number | null;
+    content: string;
     x: number;
     y: number;
-    gridX: number;
-    gridY: number;
-    isInGrid: boolean;
-    hasPointer: boolean;
   }>;
 
   let pointerState: PointerState = {
@@ -1535,6 +1553,8 @@ export function createRenderCoordinator(
     isInGrid: false,
     hasPointer: false,
   };
+
+  let pinnedTooltip: PinnedTooltipState | null = null;
 
   // Interaction-x state (domain units). This drives chart sync.
   let interactionX: number | null = null;
@@ -2024,16 +2044,63 @@ export function createRenderCoordinator(
     return null;
   };
 
+  const setCanvasCursor = (value: string): void => {
+    if (!eventManager) return;
+    eventManager.canvas.style.cursor = value;
+  };
+
+  const updateCanvasCursor = (pointer: PointerState): void => {
+    if (!eventManager) return;
+
+    if (!pointer.isInGrid || !lastInteractionScales) {
+      setCanvasCursor('');
+      return;
+    }
+
+    const pieMatch = findPieSliceAtPointer(
+      renderSeries,
+      pointer.gridX,
+      pointer.gridY,
+      lastInteractionScales.plotWidthCss,
+      lastInteractionScales.plotHeightCss
+    );
+    if (pieMatch) {
+      setCanvasCursor('pointer');
+      return;
+    }
+
+    const candlestickMatch = findCandlestickAtPointer(
+      renderSeries,
+      pointer.gridX,
+      pointer.gridY,
+      lastInteractionScales
+    );
+    if (candlestickMatch) {
+      setCanvasCursor('pointer');
+      return;
+    }
+
+    const pointMatch = findNearestPoint(
+      renderSeries,
+      pointer.gridX,
+      pointer.gridY,
+      lastInteractionScales.xScale,
+      lastInteractionScales.yScale
+    );
+    setCanvasCursor(pointMatch ? 'pointer' : '');
+  };
+
   const onMouseMove = (payload: ChartGPUEventPayload): void => {
-    pointerState = {
-      source: 'mouse',
-      x: payload.x,
-      y: payload.y,
-      gridX: payload.gridX,
-      gridY: payload.gridY,
-      isInGrid: payload.isInGrid,
-      hasPointer: true,
-    };
+    pointerState = updatePointerFromMouse(
+      payload.x,
+      payload.y,
+      payload.gridX,
+      payload.gridY,
+      payload.isInGrid
+    );
+    updateCanvasCursor(pointerState);
+
+    if (pinnedTooltip !== null) return;
 
     // If we're over the plot and we have recent interaction scales, update interaction-x in domain units.
     // (Best-effort; render() refreshes scales and overlays.)
@@ -2041,7 +2108,7 @@ export function createRenderCoordinator(
       const xDomain = lastInteractionScales.xScale.invert(payload.gridX);
       setInteractionXInternal(Number.isFinite(xDomain) ? xDomain : null, 'mouse');
     } else if (!payload.isInGrid) {
-      // Clear interaction-x when leaving the plot area (keeps synced charts from “sticking”).
+      // Clear interaction-x when leaving the plot area (keeps synced charts from "sticking").
       setInteractionXInternal(null, 'mouse');
     }
 
@@ -2055,9 +2122,44 @@ export function createRenderCoordinator(
     if (pointerState.source !== 'mouse') return;
 
     pointerState = { ...pointerState, isInGrid: false, hasPointer: false };
+    setCanvasCursor('');
+    if (pinnedTooltip !== null) return;
+
     crosshairRenderer.setVisible(false);
     hideTooltip();
     setInteractionXInternal(null, 'mouse');
+    requestRender();
+  };
+
+  const onClick = (payload: ChartGPUEventPayload): void => {
+    const nextPointerState = updatePointerFromMouse(
+      payload.x,
+      payload.y,
+      payload.gridX,
+      payload.gridY,
+      payload.isInGrid
+    );
+    pointerState = nextPointerState;
+
+    if (pinnedTooltip !== null) {
+      clearPinnedTooltip();
+
+      if (payload.isInGrid && lastInteractionScales) {
+        const xDomain = lastInteractionScales.xScale.invert(payload.gridX);
+        setInteractionXInternal(Number.isFinite(xDomain) ? xDomain : null, 'mouse');
+      } else if (!payload.isInGrid) {
+        setInteractionXInternal(null, 'mouse');
+      }
+
+      crosshairRenderer.setVisible(payload.isInGrid);
+      requestRender();
+      return;
+    }
+
+    if (!payload.isInGrid) return;
+    if (!pinVisibleTooltip(nextPointerState)) return;
+
+    crosshairRenderer.setVisible(true);
     requestRender();
   };
 
@@ -2065,6 +2167,7 @@ export function createRenderCoordinator(
   if (eventManager) {
     eventManager.on('mousemove', onMouseMove);
     eventManager.on('mouseleave', onMouseLeave);
+    eventManager.on('click', onClick);
   }
 
   // Optional internal “inside zoom” (wheel zoom + drag pan).
@@ -2594,12 +2697,14 @@ export function createRenderCoordinator(
         lastTooltipX = null;
         lastTooltipY = null;
       }
-      if (!shouldHaveTooltip && tooltip) {
+      if (!shouldHaveTooltip) {
+        clearPinnedTooltip();
         hideTooltip();
       }
-        } else {
-          hideTooltip();
-        }
+    } else {
+      clearPinnedTooltip();
+      hideTooltip();
+    }
 
     const nextCount = resolvedOptions.series.length;
     rendererPool.ensureAreaRendererCount(nextCount);
@@ -2965,6 +3070,7 @@ export function createRenderCoordinator(
 
     // Keep `interactionX` in sync with real pointer movement (domain units).
     if (
+      pinnedTooltip === null &&
       pointerState.source === 'mouse' &&
       pointerState.hasPointer &&
       pointerState.isInGrid &&
@@ -2975,10 +3081,18 @@ export function createRenderCoordinator(
     }
 
     // Compute the effective interaction state:
+    // - pinned: use the pinned tooltip snapshot
     // - mouse: use the latest pointer event payload
     // - sync: derive a synthetic pointer position from `interactionX` (x only; y is arbitrary)
     let effectivePointer: PointerState = pointerState;
-    if (pointerState.source === 'sync') {
+    if (pinnedTooltip !== null) {
+      effectivePointer = computePinnedPointer(
+        pinnedTooltip.pointer,
+        pinnedTooltip.interactionX,
+        interactionScales,
+        gridArea
+      );
+    } else if (pointerState.source === 'sync') {
       if (interactionX === null || !interactionScales) {
         effectivePointer = { ...pointerState, hasPointer: false, isInGrid: false };
       } else {
@@ -3024,7 +3138,18 @@ export function createRenderCoordinator(
 
     // Tooltip: on hover, find matches and render tooltip near cursor.
     // Note: Tooltips require HTMLCanvasElement (DOM-specific positioning).
-    if (effectivePointer.hasPointer && effectivePointer.isInGrid && currentOptions.tooltip?.show !== false) {
+    if (pinnedTooltip !== null && currentOptions.tooltip?.show !== false) {
+      if (
+        pinnedTooltip.content !== lastTooltipContent ||
+        pinnedTooltip.x !== lastTooltipX ||
+        pinnedTooltip.y !== lastTooltipY
+      ) {
+        lastTooltipContent = pinnedTooltip.content;
+        lastTooltipX = pinnedTooltip.x;
+        lastTooltipY = pinnedTooltip.y;
+        showTooltipInternal(pinnedTooltip.x, pinnedTooltip.y, pinnedTooltip.content, []);
+      }
+    } else if (effectivePointer.hasPointer && effectivePointer.isInGrid && currentOptions.tooltip?.show !== false) {
       const canvas = gpuContext.canvas;
 
       if (interactionScales && canvas && isHTMLCanvasElement(canvas)) {
@@ -3534,6 +3659,7 @@ export function createRenderCoordinator(
     lastOptionsZoomRange = null;
     zoomRangeListeners.clear();
 
+    setCanvasCursor('');
     eventManager?.dispose();
     crosshairRenderer.dispose();
     highlightRenderer.dispose();
@@ -3566,8 +3692,9 @@ export function createRenderCoordinator(
     assertNotDisposed();
     const normalized = x !== null && Number.isFinite(x) ? x : null;
 
-    // External interaction should not depend on y, so we treat it as “sync” mode.
+    // External interaction should not depend on y, so we treat it as "sync" mode.
     pointerState = { ...pointerState, source: normalized === null ? 'mouse' : 'sync' };
+    clearPinnedTooltip();
 
     setInteractionXInternal(normalized, source);
 

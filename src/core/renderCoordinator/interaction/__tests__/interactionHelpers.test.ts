@@ -12,6 +12,7 @@ import {
   gridToDomainX,
   computeSyncPointer,
   computeEffectivePointer,
+  computePinnedPointer,
   normalizeInteractionX,
   createInteractionXListeners,
   shouldUpdateInteractionX,
@@ -206,6 +207,53 @@ describe('computeEffectivePointer', () => {
 
     expect(effective.hasPointer).toBe(false);
     expect(effective.isInGrid).toBe(false);
+  });
+});
+
+describe('computePinnedPointer', () => {
+  const xScale = createLinearScale().domain(0, 100).range(0, 800);
+  const yScale = createLinearScale().domain(0, 100).range(600, 0);
+  const scales = { xScale, yScale, plotWidthCss: 800, plotHeightCss: 600 };
+  const gridArea = { left: 60, top: 40, width: 800, height: 600 };
+
+  it('returns the pinned pointer unchanged when scales are unavailable', () => {
+    const pointer = updatePointerFromMouse(110, 210, 50, 75, true);
+
+    const effective = computePinnedPointer(pointer, 25, null, gridArea);
+
+    expect(effective).toEqual(pointer);
+    expect(effective).not.toBe(pointer);
+  });
+
+  it('returns the pinned pointer unchanged when interactionX is null', () => {
+    const pointer = updatePointerFromMouse(110, 210, 50, 75, true);
+
+    const effective = computePinnedPointer(pointer, null, scales, gridArea);
+
+    expect(effective).toEqual(pointer);
+  });
+
+  it('reprojects X from the pinned interaction value', () => {
+    const pointer = updatePointerFromMouse(110, 210, 50, 75, true);
+
+    const effective = computePinnedPointer(pointer, 50, scales, gridArea);
+
+    expect(effective.gridX).toBe(400);
+    expect(effective.x).toBe(460);
+    expect(effective.gridY).toBe(75);
+    expect(effective.y).toBe(210);
+    expect(effective.isInGrid).toBe(true);
+    expect(effective.hasPointer).toBe(true);
+  });
+
+  it('marks the pinned pointer inactive when reprojected X leaves the grid', () => {
+    const pointer = updatePointerFromMouse(110, 210, 50, 75, true);
+
+    const effective = computePinnedPointer(pointer, 150, scales, gridArea);
+
+    expect(effective.gridX).toBe(1200);
+    expect(effective.isInGrid).toBe(false);
+    expect(effective.hasPointer).toBe(false);
   });
 });
 

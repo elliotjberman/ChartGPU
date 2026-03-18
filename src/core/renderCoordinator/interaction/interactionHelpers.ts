@@ -46,13 +46,11 @@ export interface InteractionScales {
 }
 
 /**
- * Grid area boundaries in CSS pixels.
+ * Minimal grid offset used for canvas-local coordinate calculation.
  */
-export interface GridArea {
+export interface GridOffset {
   readonly left: number;
   readonly top: number;
-  readonly width: number;
-  readonly height: number;
 }
 
 /**
@@ -157,7 +155,7 @@ export function gridToDomainX(gridX: number, xScale: LinearScale): number | null
 export function computeSyncPointer(
   interactionX: number | null,
   scales: InteractionScales,
-  gridArea: GridArea
+  gridArea: GridOffset
 ): PointerState | null {
   if (interactionX === null) {
     return null;
@@ -209,7 +207,7 @@ export function computeEffectivePointer(
   pointerState: PointerState,
   interactionX: number | null,
   scales: InteractionScales | null,
-  gridArea: GridArea
+  gridArea: GridOffset
 ): PointerState {
   if (pointerState.source === 'mouse') {
     return pointerState;
@@ -226,6 +224,59 @@ export function computeEffectivePointer(
   }
 
   return syncPointer;
+}
+
+/**
+ * Computes the effective pointer state for a pinned tooltip snapshot.
+ *
+ * Preserves the original pinned Y position while reprojecting X from the stored
+ * interaction domain value when scales are available.
+ *
+ * @param pointerState - Pointer state captured when the tooltip was pinned
+ * @param interactionX - Interaction X captured when the tooltip was pinned
+ * @param scales - Interaction scales for coordinate transformations
+ * @param gridOffset - Grid offset used to convert grid-relative X to canvas-local X
+ * @returns Effective pointer state for rendering pinned overlays
+ */
+export function computePinnedPointer(
+  pointerState: PointerState,
+  interactionX: number | null,
+  scales: InteractionScales | null,
+  gridOffset: GridOffset
+): PointerState {
+  const basePointer: PointerState = {
+    source: pointerState.source,
+    x: pointerState.x,
+    y: pointerState.y,
+    gridX: pointerState.gridX,
+    gridY: pointerState.gridY,
+    isInGrid: pointerState.isInGrid,
+    hasPointer: pointerState.hasPointer,
+  };
+
+  if (!scales || interactionX === null) {
+    return basePointer;
+  }
+
+  const gridX = domainToGridX(interactionX, scales.xScale);
+  if (gridX === null) {
+    return basePointer;
+  }
+
+  const gridY = basePointer.gridY;
+  const isInGrid =
+    gridX >= 0 &&
+    gridX <= scales.plotWidthCss &&
+    gridY >= 0 &&
+    gridY <= scales.plotHeightCss;
+
+  return {
+    ...basePointer,
+    gridX,
+    x: gridOffset.left + gridX,
+    isInGrid,
+    hasPointer: isInGrid,
+  };
 }
 
 /**
