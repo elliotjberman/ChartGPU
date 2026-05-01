@@ -383,6 +383,41 @@ export interface LegendConfig {
   readonly position?: LegendPosition;
 }
 
+export type HighlightStyle = 'solid' | 'ring';
+
+/**
+ * Hover highlight marker configuration.
+ */
+export interface HighlightConfig {
+  /**
+   * Marker appearance.
+   *
+   * - `'ring'` (default): hollow circle with configurable ring width.
+   * - `'solid'`: filled dot with a contrasting outline.
+   */
+  readonly style?: HighlightStyle;
+  /**
+   * Outer marker radius in CSS pixels.
+   */
+  readonly radius?: number;
+  /**
+   * Ring width in CSS pixels when `style === 'ring'`.
+   */
+  readonly ringWidth?: number;
+  /**
+   * Border width in CSS pixels.
+   *
+   * For `style === 'solid'`, this controls the dot outline thickness.
+   * For `style === 'ring'`, this controls the contrast outline around the ring.
+   */
+  readonly borderWidth?: number;
+  /**
+   * Optional CSS color string for the marker border.
+   * When omitted, ChartGPU picks a contrasting black/white border automatically.
+   */
+  readonly borderColor?: string;
+}
+
 
 /**
  * Branded type for exact FPS measurements.
@@ -681,6 +716,10 @@ export interface ChartGPUOptions {
    * explicitly specify `color`. Colors should be valid CSS color strings.
    */
   readonly palette?: ReadonlyArray<string>;
+  /**
+   * Hover highlight marker configuration.
+   */
+  readonly highlight?: HighlightConfig;
   readonly tooltip?: TooltipConfig;
   readonly legend?: LegendConfig;
   /**

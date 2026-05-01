@@ -2,6 +2,7 @@ import highlightWgsl from '../shaders/highlight.wgsl?raw';
 import { parseCssColorToRgba01 } from '../utils/colors';
 import { createRenderPipeline, createUniformBuffer, writeUniformBuffer } from './rendererUtils';
 import type { PipelineCache } from '../core/PipelineCache';
+import type { HighlightStyle } from '../config/types';
 
 export type HighlightPoint = Readonly<{
   /** Center in *device pixels* (same coordinate space as fragment `@builtin(position)`). */
@@ -21,16 +22,24 @@ export type HighlightPoint = Readonly<{
 
 export interface HighlightRenderer {
   /**
-   * Prepares the highlight ring.
+   * Prepares the hover highlight marker.
    *
    * Coordinate contract:
    * - `point.centerDeviceX/Y` are device pixels in the same space as fragment `@builtin(position)`.
-   * - `size` is specified in CSS pixels; the renderer will scale it by `point.devicePixelRatio`.
+   * - Marker dimensions are specified in CSS pixels; the renderer will scale them by `point.devicePixelRatio`.
    */
-  prepare(point: HighlightPoint, color: string, size: number): void;
+  prepare(point: HighlightPoint, color: string, style: HighlightMarkerStyle): void;
   render(passEncoder: GPURenderPassEncoder): void;
   setVisible(visible: boolean): void;
   dispose(): void;
+}
+
+export interface HighlightMarkerStyle {
+  readonly style: HighlightStyle;
+  readonly radius: number;
+  readonly ringWidth: number;
+  readonly borderWidth: number;
+  readonly borderColor?: string;
 }
 
 export interface HighlightRendererOptions {
@@ -86,9 +95,9 @@ export function createHighlightRenderer(device: GPUDevice, options?: HighlightRe
   });
 
   // Uniform layout (WGSL):
-  // center.xy, radius, thickness, color.rgba, outlineColor.rgba
-  // = 12 floats = 48 bytes
-  const uniformBuffer = createUniformBuffer(device, 48, { label: 'highlightRenderer/uniforms' });
+  // center/radius/innerRadius, borderWidth/styleFlag/padding, fillColor.rgba, borderColor.rgba
+  // = 16 floats = 64 bytes
+  const uniformBuffer = createUniformBuffer(device, 64, { label: 'highlightRenderer/uniforms' });
 
   const bindGroup = device.createBindGroup({
     layout: bindGroupLayout,
@@ -125,7 +134,7 @@ export function createHighlightRenderer(device: GPUDevice, options?: HighlightRe
     if (disposed) throw new Error('HighlightRenderer is disposed.');
   };
 
-  const prepare: HighlightRenderer['prepare'] = (point, cssColor, sizeCssPx) => {
+  const prepare: HighlightRenderer['prepare'] = (point, cssColor, style) => {
     assertNotDisposed();
 
     if (!Number.isFinite(point.centerDeviceX) || !Number.isFinite(point.centerDeviceY)) {
@@ -137,37 +146,48 @@ export function createHighlightRenderer(device: GPUDevice, options?: HighlightRe
     if (!isFiniteScissor(point.scissor)) {
       throw new Error('HighlightRenderer.prepare: scissor must be finite.');
     }
-    if (!Number.isFinite(sizeCssPx) || sizeCssPx < 0) {
-      throw new Error('HighlightRenderer.prepare: size must be a finite non-negative number.');
+    if (!Number.isFinite(style.radius) || style.radius <= 0) {
+      throw new Error('HighlightRenderer.prepare: radius must be a finite positive number.');
+    }
+    if (!Number.isFinite(style.ringWidth) || style.ringWidth <= 0) {
+      throw new Error('HighlightRenderer.prepare: ringWidth must be a finite positive number.');
+    }
+    if (!Number.isFinite(style.borderWidth) || style.borderWidth < 0) {
+      throw new Error('HighlightRenderer.prepare: borderWidth must be a finite non-negative number.');
     }
 
     const dprRaw = point.devicePixelRatio;
     const dpr = Number.isFinite(dprRaw) && dprRaw > 0 ? dprRaw : 1;
-    const baseRadiusDevicePx = sizeCssPx * dpr;
-
-    // Slightly larger than the implied "normal" point size.
-    const radius = Math.max(1, baseRadiusDevicePx * 1.5);
-    const thickness = Math.max(1, Math.round(Math.max(2, radius * 0.25)));
+    const radius = Math.max(1, style.radius * dpr);
+    const ringWidth = Math.max(1, style.ringWidth * dpr);
+    const borderWidth = Math.max(0, style.borderWidth * dpr);
+    const innerRadius = style.style === 'ring' ? Math.max(0, radius - ringWidth) : 0;
 
     const seriesRgba = parseCssColorToRgba01(cssColor) ?? DEFAULT_RGBA;
-    const ringRgba = brighten(seriesRgba, 1.25);
+    const fillRgba = style.style === 'ring' ? brighten(seriesRgba, 1.25) : seriesRgba;
+    const explicitBorderRgba = style.borderColor ? parseCssColorToRgba01(style.borderColor) : null;
     const useDarkOutline = luminance(seriesRgba) > 0.7;
-    const outlineRgba: readonly [number, number, number, number] = useDarkOutline ? [0, 0, 0, 0.9] : [1, 1, 1, 0.9];
+    const borderRgba: readonly [number, number, number, number] =
+      explicitBorderRgba ?? (useDarkOutline ? [0, 0, 0, 0.9] : [1, 1, 1, 0.9]);
 
-    const buf = new ArrayBuffer(12 * 4);
+    const buf = new ArrayBuffer(16 * 4);
     new Float32Array(buf).set([
       point.centerDeviceX,
       point.centerDeviceY,
       radius,
-      thickness,
-      ringRgba[0],
-      ringRgba[1],
-      ringRgba[2],
-      1.0,
-      outlineRgba[0],
-      outlineRgba[1],
-      outlineRgba[2],
-      outlineRgba[3],
+      innerRadius,
+      borderWidth,
+      style.style === 'solid' ? 1.0 : 0.0,
+      0,
+      0,
+      fillRgba[0],
+      fillRgba[1],
+      fillRgba[2],
+      fillRgba[3],
+      borderRgba[0],
+      borderRgba[1],
+      borderRgba[2],
+      borderRgba[3],
     ]);
     writeUniformBuffer(device, uniformBuffer, buf);
 

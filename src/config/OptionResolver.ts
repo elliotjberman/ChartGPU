@@ -14,6 +14,8 @@ import type {
   GridConfig,
   GridLinesConfig,
   GridLinesDirectionConfig,
+  HighlightConfig,
+  HighlightStyle,
   LineStyleConfig,
   OHLCDataPoint,
   OHLCDataPointTuple,
@@ -30,6 +32,7 @@ import {
   candlestickDefaults,
   defaultAreaStyle,
   defaultGridLines,
+  defaultHighlight,
   defaultLineStyle,
   defaultOptions,
   defaultPalette,
@@ -64,6 +67,14 @@ export type ResolvedGridLinesConfig = Readonly<{
   readonly opacity: number;
   readonly horizontal: ResolvedGridLinesDirectionConfig;
   readonly vertical: ResolvedGridLinesDirectionConfig;
+}>;
+
+export type ResolvedHighlightConfig = Readonly<{
+  readonly style: NonNullable<HighlightConfig['style']>;
+  readonly radius: number;
+  readonly ringWidth: number;
+  readonly borderWidth: number;
+  readonly borderColor?: string;
 }>;
 
 export type RawBounds = Readonly<{ xMin: number; xMax: number; yMin: number; yMax: number }>;
@@ -195,7 +206,10 @@ export type ResolvedSeriesConfig =
   | ResolvedCandlestickSeriesConfig;
 
 export interface ResolvedChartGPUOptions
-  extends Omit<ChartGPUOptions, 'grid' | 'gridLines' | 'xAxis' | 'yAxis' | 'theme' | 'palette' | 'series' | 'legend'> {
+  extends Omit<
+    ChartGPUOptions,
+    'grid' | 'gridLines' | 'xAxis' | 'yAxis' | 'theme' | 'palette' | 'series' | 'highlight' | 'legend'
+  > {
   readonly grid: ResolvedGridConfig;
   readonly gridLines: ResolvedGridLinesConfig;
   readonly xAxis: AxisConfig;
@@ -204,6 +218,7 @@ export interface ResolvedChartGPUOptions
   readonly theme: ThemeConfig;
   readonly palette: ReadonlyArray<string>;
   readonly series: ReadonlyArray<ResolvedSeriesConfig>;
+  readonly highlight: ResolvedHighlightConfig;
   readonly annotations?: ReadonlyArray<AnnotationConfig>;
   readonly legend?: import('./types').LegendConfig;
 }
@@ -601,6 +616,22 @@ const normalizeSamplingThreshold = (value: unknown): number | undefined => {
   return t > 0 ? t : undefined;
 };
 
+const normalizePositiveNumber = (value: unknown): number | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return value > 0 ? value : undefined;
+};
+
+const normalizeNonNegativeNumber = (value: unknown): number | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return value >= 0 ? value : undefined;
+};
+
+const normalizeHighlightStyle = (value: unknown): HighlightStyle | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const v = value.trim().toLowerCase();
+  return v === 'solid' || v === 'ring' ? (v as HighlightStyle) : undefined;
+};
+
 const normalizeAxisAutoBounds = (value: unknown): AxisConfig['autoBounds'] | undefined => {
   if (typeof value !== 'string') return undefined;
   const v = value.trim().toLowerCase();
@@ -793,6 +824,22 @@ export function resolveOptions(userOptions: ChartGPUOptions = {}): ResolvedChart
   };
 
   const gridLines = resolveGridLines(userOptions.gridLines, theme);
+  const highlight: ResolvedHighlightConfig = {
+    style:
+      normalizeHighlightStyle((userOptions.highlight as { readonly style?: unknown } | undefined)?.style) ??
+      defaultHighlight.style,
+    radius:
+      normalizePositiveNumber((userOptions.highlight as { readonly radius?: unknown } | undefined)?.radius) ??
+      defaultHighlight.radius,
+    ringWidth:
+      normalizePositiveNumber((userOptions.highlight as { readonly ringWidth?: unknown } | undefined)?.ringWidth) ??
+      defaultHighlight.ringWidth,
+    borderWidth:
+      normalizeNonNegativeNumber((userOptions.highlight as { readonly borderWidth?: unknown } | undefined)?.borderWidth) ??
+      defaultHighlight.borderWidth,
+    borderColor:
+      normalizeOptionalColor((userOptions.highlight as { readonly borderColor?: unknown } | undefined)?.borderColor),
+  };
 
   const xAxis: AxisConfig = userOptions.xAxis
     ? {
@@ -1025,6 +1072,7 @@ export function resolveOptions(userOptions: ChartGPUOptions = {}): ResolvedChart
     theme,
     palette: theme.colorPalette,
     series,
+    highlight,
     legend: userOptions.legend,
   };
 }

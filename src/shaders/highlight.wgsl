@@ -1,16 +1,15 @@
 // highlight.wgsl
-// Draws an anti-aliased ring highlight around a point.
+// Draws an anti-aliased hover highlight marker around a point.
 //
 // Contract:
 // - `@builtin(position)` in the fragment stage is framebuffer-space pixels.
-// - The renderer supplies `center` and ring sizes in *device pixels*.
+// - The renderer supplies `center` and marker sizes in *device pixels*.
 
 struct Uniforms {
-  center: vec2<f32>,
-  radius: f32,
-  thickness: f32,
+  centerRadiusInner: vec4<f32>,
+  borderStyle: vec4<f32>,
   color: vec4<f32>,
-  outlineColor: vec4<f32>,
+  borderColor: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -34,31 +33,54 @@ fn vsMain(@builtin(vertex_index) vertexIndex: u32) -> VSOut {
   return out;
 }
 
-fn ringCoverage(distancePx: f32, radiusPx: f32, thicknessPx: f32) -> f32 {
+fn circleCoverage(distancePx: f32, radiusPx: f32) -> f32 {
   let aa = 1.0; // ~1px antialias band (device pixels)
-  let halfT = max(0.5, thicknessPx * 0.5);
-  let a0 = smoothstep(radiusPx - halfT - aa, radiusPx - halfT + aa, distancePx);
-  let a1 = smoothstep(radiusPx + halfT - aa, radiusPx + halfT + aa, distancePx);
-  return clamp(a0 - a1, 0.0, 1.0);
+  return 1.0 - smoothstep(radiusPx - aa, radiusPx + aa, distancePx);
+}
+
+fn shapeCoverage(distancePx: f32, outerRadiusPx: f32, innerRadiusPx: f32) -> f32 {
+  let outer = circleCoverage(distancePx, outerRadiusPx);
+  if (innerRadiusPx <= 0.0) {
+    return outer;
+  }
+
+  let inner = circleCoverage(distancePx, innerRadiusPx);
+  return clamp(outer - inner, 0.0, 1.0);
 }
 
 @fragment
 fn fsMain(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
-  let d = distance(fragPos.xy, u.center);
+  let center = u.centerRadiusInner.xy;
+  let radius = u.centerRadiusInner.z;
+  let innerRadius = u.centerRadiusInner.w;
+  let borderWidth = max(0.0, u.borderStyle.x);
+  let isSolid = u.borderStyle.y > 0.5;
+  let d = distance(fragPos.xy, center);
 
-  let ring = ringCoverage(d, u.radius, u.thickness);
-  let outline = ringCoverage(d, u.radius, u.thickness + 2.0);
+  var fill = 0.0;
+  var border = 0.0;
 
-  let cover = max(ring, outline);
+  if (isSolid) {
+    let fillRadius = max(0.0, radius - borderWidth);
+    fill = circleCoverage(d, fillRadius);
+    border = clamp(circleCoverage(d, radius) - fill, 0.0, 1.0);
+  } else {
+    let fillShape = shapeCoverage(d, radius, innerRadius);
+    let outlineShape = shapeCoverage(d, radius + borderWidth, max(0.0, innerRadius - borderWidth));
+    fill = fillShape;
+    border = clamp(outlineShape - fillShape, 0.0, 1.0);
+  }
+
+  let cover = max(fill, border);
   if (cover <= 0.0) {
     discard;
   }
 
-  // Blend between outline and ring color based on relative coverage,
+  // Blend between border and marker color based on relative coverage,
   // then apply total coverage as alpha.
-  let t = clamp(select(0.0, ring / cover, cover > 0.0), 0.0, 1.0);
-  let rgb = mix(u.outlineColor.rgb, u.color.rgb, t);
-  let a = mix(u.outlineColor.a, u.color.a, t) * cover;
+  let t = clamp(select(0.0, fill / cover, cover > 0.0), 0.0, 1.0);
+  let rgb = mix(u.borderColor.rgb, u.color.rgb, t);
+  let a = mix(u.borderColor.a, u.color.a, t) * cover;
   return vec4<f32>(rgb, a);
 }
 

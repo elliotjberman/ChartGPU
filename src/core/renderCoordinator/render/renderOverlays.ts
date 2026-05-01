@@ -20,7 +20,6 @@ import { computePlotScissorDevicePx } from '../utils/axisUtils';
 
 const DEFAULT_TICK_COUNT = 5;
 const DEFAULT_CROSSHAIR_LINE_WIDTH_CSS_PX = 1;
-const DEFAULT_HIGHLIGHT_SIZE_CSS_PX = 4;
 
 export interface OverlayRenderers {
   gridRenderer: GridRenderer;
@@ -183,7 +182,7 @@ export function prepareOverlays(renderers: OverlayRenderers, context: OverlayPre
           };
 
           const seriesColor = currentOptions.series[match.seriesIndex]?.color ?? '#888';
-          renderers.highlightRenderer.prepare(point, seriesColor, DEFAULT_HIGHLIGHT_SIZE_CSS_PX);
+          renderers.highlightRenderer.prepare(point, seriesColor, currentOptions.highlight);
           renderers.highlightRenderer.setVisible(true);
         } else {
           renderers.highlightRenderer.setVisible(false);
@@ -203,7 +202,8 @@ export function prepareOverlays(renderers: OverlayRenderers, context: OverlayPre
  * Renders all overlay elements to the appropriate render passes.
  *
  * Grid is rendered in the main pass (background).
- * Highlight, axes, and crosshair are rendered in the top overlay pass (foreground).
+ * Axes, crosshair, and highlight are rendered in the top overlay pass (foreground).
+ * The highlight must render last so it stays visible above crosshair lines.
  *
  * @param renderers - Overlay renderer instances
  * @param context - Render pass context
@@ -216,11 +216,11 @@ export function renderOverlays(renderers: OverlayRenderers, context: OverlayRend
     renderers.gridRenderer.render(mainPass);
   }
 
-  // Highlight, axes, crosshair render in top overlay pass (foreground)
-  renderers.highlightRenderer.render(topOverlayPass);
+  // Axes, crosshair, highlight render in top overlay pass (foreground)
   if (hasCartesianSeries) {
     renderers.xAxisRenderer.render(topOverlayPass);
     renderers.yAxisRenderer.render(topOverlayPass);
   }
   renderers.crosshairRenderer.render(topOverlayPass);
+  renderers.highlightRenderer.render(topOverlayPass);
 }

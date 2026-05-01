@@ -8,6 +8,28 @@ Chart configuration. Full types: [`types.ts`](../../src/config/types.ts).
 - **`DataPoint`**: tuple `[x, y, size?]` or object `{ x, y, size? }`
 - **`autoScroll?: boolean`**: when `true`, `appendData()` keeps visible x-range anchored to newest data (only when data zoom enabled and `xAxis.min`/`max` unset). Demo: [`live-streaming/`](../../examples/live-streaming/)
 
+## Hover Highlight
+
+- **`highlight?: HighlightConfig`**: configures the point marker shown on cartesian hover. The default remains the existing ring marker.
+- **`style?: 'ring' | 'solid'`**: `'ring'` renders the hollow marker; `'solid'` renders a filled dot.
+- **`radius?: number`**: outer marker radius before the outline in CSS pixels.
+- **`ringWidth?: number`**: ring thickness in CSS pixels when `style: 'ring'`.
+- **`borderWidth?: number`**: marker outline width in CSS pixels. For solid dots this controls the visible border around the fill; for rings it controls the outline around both ring edges.
+- **`borderColor?: string`**: optional CSS color string for the marker border. When omitted, ChartGPU chooses a contrasting black/white border.
+
+Example:
+
+```ts
+highlight: {
+  style: 'solid',
+  radius: 8,
+  borderWidth: 3,
+  borderColor: '#ffffff',
+}
+```
+
+Demo: [`highlight-styles/`](../../examples/highlight-styles/).
+
 ## Annotations
 
 - **`annotations?: ReadonlyArray<AnnotationConfig>`**: overlays (lineX, lineY, point, text). `position.space: 'plot'` uses fractions [0,1] for x/y. Full guide: [annotations.md](annotations.md). Authoring: [`annotation-authoring/`](../../examples/annotation-authoring/).

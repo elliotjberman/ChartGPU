@@ -5,6 +5,7 @@ import type {
   ChartGPUOptions,
   GridConfig,
   GridLinesConfig,
+  HighlightConfig,
   LineStyleConfig,
 } from './types';
 
@@ -78,6 +79,19 @@ export const defaultGridLines = {
   readonly horizontal: Required<Omit<import('./types').GridLinesDirectionConfig, 'color'>>;
   readonly vertical: Required<Omit<import('./types').GridLinesDirectionConfig, 'color'>>;
 };
+
+export const defaultHighlight = {
+  style: 'ring',
+  radius: 7,
+  ringWidth: 2,
+  borderWidth: 1,
+} as const satisfies Readonly<{
+  readonly style: NonNullable<HighlightConfig['style']>;
+  readonly radius: number;
+  readonly ringWidth: number;
+  readonly borderWidth: number;
+  readonly borderColor?: string;
+}>;
 
 export const defaultOptions = {
   grid: defaultGrid,

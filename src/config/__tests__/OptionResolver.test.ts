@@ -126,3 +126,56 @@ describe('OptionResolver - sampling bypass with gaps', () => {
     }
   });
 });
+
+describe('OptionResolver - highlight config', () => {
+  it('defaults highlight marker to the legacy ring style', () => {
+    const resolved = resolveOptions();
+    expect(resolved.highlight).toEqual({
+      style: 'ring',
+      radius: 7,
+      ringWidth: 2,
+      borderWidth: 1,
+      borderColor: undefined,
+    });
+  });
+
+  it('resolves custom highlight config', () => {
+    const resolved = resolveOptions({
+      highlight: {
+        style: 'ring',
+        radius: 9,
+        ringWidth: 3,
+        borderWidth: 0,
+        borderColor: '#123456',
+      },
+    });
+
+    expect(resolved.highlight).toEqual({
+      style: 'ring',
+      radius: 9,
+      ringWidth: 3,
+      borderWidth: 0,
+      borderColor: '#123456',
+    });
+  });
+
+  it('falls back to defaults for invalid highlight values', () => {
+    const resolved = resolveOptions({
+      highlight: {
+        style: 'nope' as never,
+        radius: -1,
+        ringWidth: 0,
+        borderWidth: -5,
+        borderColor: '   ',
+      },
+    });
+
+    expect(resolved.highlight).toEqual({
+      style: 'ring',
+      radius: 7,
+      ringWidth: 2,
+      borderWidth: 1,
+      borderColor: undefined,
+    });
+  });
+});
